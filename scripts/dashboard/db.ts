@@ -13,6 +13,7 @@ import { basename } from 'node:path';
 import { DB_PATH, PAUSE_QUOTA, STATE, envOr, projectConfig, repoIdentity } from '../../src/lib/config.js';
 import { readJournal } from '../../src/lib/artifacts.js';
 import { redact } from '../../src/lib/report.js';
+import { machineStats, type MachineStats } from './machine.js';
 import {
   IN_FLIGHT, boardStatus, dayKey, dayKeys, percentile, phaseStats, stopPhase, type PhaseStat, inWindow, issueUrl, mergeRequestUrl, nextWindowChange, parseWindow, rollupPhases, sinceFor,
   type BoardStatus, type PhaseRollup,
@@ -98,6 +99,8 @@ export interface FleetState {
   /** Done or aborted inside the last `historyHours`. */
   finished: RunView[];
   historyHours: number;
+  /** This server's free disk and memory, and how many more run databases fit. */
+  machine: MachineStats;
 }
 
 function liveConductors(now: number): FleetState['conductors'] {
@@ -232,6 +235,7 @@ export function fleetState(historyHours = HISTORY_HOURS): FleetState {
     active: activeViews,
     finished: views(finished, ctx),
     historyHours: hours,
+    machine: machineStats(now),
   };
 }
 

@@ -59,6 +59,7 @@ export const STYLE = `
   .live .card .s { font-size: .75rem; color: var(--mute) }
   .live .card.bad { border-color: var(--s-blocked) } .live .card.bad .v { color: var(--s-blocked) }
   .live .card.wait { border-color: var(--s-window) } .live .card.wait .v { color: var(--s-window) }
+  .live .card.low { border-color: var(--s-gate) } .live .card.low .v { color: var(--s-gate) }
   .live .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: .35rem; overflow: hidden }
   .live .bar i { display: block; height: 100%; background: var(--s-running) }
   .live .pill { display: inline-block; font-size: .72rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; white-space: nowrap;
@@ -116,6 +117,20 @@ const compact = (n) => { n = n || 0; const a = Math.abs(n); return a >= 1e9 ? (n
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const pill = (b) => '<span class="pill" style="--c:var(--s-'+esc(b)+')">'+esc(LABEL[b] || b)+'</span>';
 const card = (k, v, s, cls) => '<div class="card '+(cls || '')+'"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="s">'+(s || '&nbsp;')+'</div></div>';
+const GIB = 1073741824;
+const DISK_BAD = 10 * GIB, DISK_LOW = 20 * GIB, MEM_BAD = 1.5 * GIB, MEM_LOW = 3 * GIB;
+const bytes = (n) => { let v = n, u = 0; const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  while (v >= 1024 && u < units.length - 1) { v /= 1024; u += 1; } return (v < 10 && u > 0 ? v.toFixed(1) : Math.round(v))+' '+units[u]; };
+function machineCards(m) {
+  if (!m) return '';
+  const disk = m.diskFree == null ? card('Disk', 'unknown', 'could not read the disk', 'wait')
+    : card('Disk', bytes(m.diskFree)+' free', 'of '+bytes(m.diskTotal)
+        + (m.runsThatFit != null ? ' · room for ~'+m.runsThatFit+' more ticket DB'+(m.runsThatFit === 1 ? '' : 's')+' ('+bytes(m.runDbBytes)+' each)' : ''),
+        m.diskFree < DISK_BAD ? 'bad' : m.diskFree < DISK_LOW ? 'low' : '');
+  const mem = card('Memory', bytes(m.memAvailable)+' free', 'of '+bytes(m.memTotal),
+    m.memAvailable < MEM_BAD ? 'bad' : m.memAvailable < MEM_LOW ? 'low' : '');
+  return disk + mem;
+}
 const IN_FLIGHT = ['running', 'starting', 'stalled', 'window', 'quota'];
 const PERSON = ['gate', 'blocked'];
 // In flight: what is not moving first, then the longest-running. Waiting on a
@@ -171,6 +186,7 @@ function strip(s) {
   return card('Slots', slots, s.slots.of ? 'ONESHOT_CONCURRENCY<div class="bar"><i style="width:'+pct+'%"></i></div>' : 'concurrency unknown')
     + win + quota
     + card('Conductors', s.conductors.length, s.conductors.length ? 'heartbeat '+dur(now - Math.max.apply(null, s.conductors.map((c) => c.heartbeatAt)))+' ago' : 'none alive', s.conductors.length ? '' : (w.open ? 'bad' : 'wait'))
+    + machineCards(s.machine)
     + (s.pauses.length ? card('Paused', esc(s.pauses.join(', ')), 'remove the file in state/ to resume', 'bad') : '')
     + (s.dbFound ? '' : card('Database', 'missing', 'state/oneshot.db not found', 'bad'));
 }
