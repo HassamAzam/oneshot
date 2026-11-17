@@ -26,3 +26,6 @@ logs/
 
 # SDD scratch (ledger, briefs, mockups)
 /.superpowers/
+
+# QA first-name -> GitLab username mapping: names stay on the server, never in the public repo.
+config/qa-testers.json
