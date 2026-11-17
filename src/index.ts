@@ -66,6 +66,7 @@ import {
 import { renewPromotion } from './lib/promotion.js';
 import { checkReadAccess, getIssue, projectUrl } from './lib/gitlab.js';
 import { alert } from './lib/slack.js';
+import { checkDiskAlert } from './lib/diskalert.js';
 import { checkIdentity, describeIdentity } from './lib/identity.js';
 import { log } from './lib/log.js';
 import { warmLoopApp } from './lib/appserver.js';
@@ -628,6 +629,9 @@ async function tick(): Promise<void> {
   // making something gc would take for a leftover (a pass still in flight
   // holds its ticket's lock, which gc keeps).
   if (localTestsSweep) await localTestsGc();
+
+  // Ahead of the pause and quota checks: a full disk matters most while nothing runs.
+  await checkDiskAlert();
 
   if (existsSync(PAUSE)) {
     say.warn('paused (state/PAUSE) — not claiming');

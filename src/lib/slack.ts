@@ -30,6 +30,8 @@ let unreachable = false;
 function token(): string { return envOr('SLACK_BOT_TOKEN'); }
 function channel(): string { return slackConfig().channel; }
 export function slackEnabled(): boolean { return Boolean(token() && channel()); }
+/** A bot token is set — enough for member lookups and posts to a named channel, with or without the status channel. */
+export function slackTokenSet(): boolean { return Boolean(token()); }
 
 async function call(method: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const ctl = new AbortController();
@@ -235,7 +237,7 @@ export async function thread(
 const emailIds = new Map<string, string | null>();
 
 export async function userIdForEmail(email: string): Promise<string | null> {
-  if (!slackEnabled() || !email) return null;
+  if (!slackTokenSet() || !email) return null;
   const key = email.toLowerCase();
   const cached = emailIds.get(key);
   if (cached !== undefined) return cached;
@@ -326,7 +328,7 @@ function handleRoster(): Promise<Map<string, string>> {
 }
 
 export async function userIdForHandle(handle: string): Promise<string | null> {
-  if (!slackEnabled() || !handle) return null;
+  if (!slackTokenSet() || !handle) return null;
   return (await handleRoster()).get(handle.toLowerCase()) ?? null;
 }
 
@@ -421,6 +423,19 @@ export async function alert(text: string): Promise<void> {
   // The one message that must not be lost to a network blip. If it did not
   // land, put it where the operator will at least find it afterwards.
   if (res.ok !== true) log.error(`[slack-alert] ${text}`);
+}
+
+/**
+ * One message to a named channel, or a reply in one of its threads. Independent
+ * of ONESHOT_CHANNEL, so a desk can post its needs-action alerts without the
+ * per-phase status cards. Returns the message's ts, or null when it did not post.
+ */
+export async function postTo(target: string, text: string, threadTs?: string): Promise<string | null> {
+  if (!slackTokenSet() || !target) return null;
+  const res = await call('chat.postMessage', {
+    channel: target, text, thread_ts: threadTs, unfurl_links: false, unfurl_media: false,
+  });
+  return res.ok === true && typeof res.ts === 'string' ? res.ts : null;
 }
 
 export async function verifyAuth(): Promise<{ ok: boolean; team?: string; user?: string }> {

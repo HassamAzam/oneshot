@@ -501,6 +501,28 @@ export async function labelAddedAt(iid: number, label: string): Promise<GitlabRe
   }
 }
 
+let memberNames: string[] | null = null;
+
+/**
+ * Every member's username on the project, inherited members included. Read once
+ * per process: membership changes far more slowly than a conductor restarts.
+ * Empty when GitLab could not be read, and that answer is not kept.
+ */
+export async function projectMemberUsernames(): Promise<string[]> {
+  if (memberNames) return memberNames;
+  const names: string[] = [];
+  for (let page = 1; ; page += 1) {
+    const res = await call<Array<{ username: string }>>(
+      'GET', `/projects/${projectId()}/members/all?per_page=100&page=${page}`,
+    );
+    if (!res.ok || !res.data) return [];
+    names.push(...res.data.map((m) => m.username));
+    if (res.data.length < 100) break;
+  }
+  memberNames = names;
+  return names;
+}
+
 /**
  * One file somebody attached to a ticket, as raw bytes. `filename` is passed as
  * it appears in the markdown link — already URL-encoded — because that is the

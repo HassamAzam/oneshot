@@ -99,6 +99,7 @@ import { exportRun } from '../lib/langfuse.js';
 import { writeRunReport } from '../lib/report.js';
 import { publishPending } from '../lib/publish.js';
 import { syncDrive } from '../lib/drivesync.js';
+import { notifyNeedsAction } from '../lib/actionalert.js';
 import { startRunApp } from '../lib/appserver.js';
 import { runPhase, type PhaseOutput } from './phase.js';
 import { schemaFor } from './schemas.js';
@@ -4139,6 +4140,10 @@ export async function runTicket(
       if (!note.ok) log.warn(`#${iid} — could not post the hand-off note: ${note.error ?? note.kind}`);
     }
     log.ok(`#${iid} handed off at merge — ${j.mrUrl ?? 'no MR recorded'}`);
+    await notifyNeedsAction(
+      { iid, title: j.title, url: j.url, runId }, 'handoff',
+      `${j.mrUrl ?? 'the merge request'} is open; reviewing and merging it is the team's call`,
+    );
     return finish(j, 'done', `handed off at merge — ${j.mrUrl ?? 'no MR recorded'}; merging is the team's call`);
   }
 
@@ -4165,6 +4170,13 @@ export async function runTicket(
       status, ended_at: Date.now(), blocked_why: reason ?? null, owner_seen_at: Date.now(),
     });
     logEvent('run_finished', { status, reason }, { runId: journal.runId });
+    // Only a real stop reaches here — a re-park returned above — so a gate is
+    // told once, when the run first waits at it.
+    if (status === 'parked' || status === 'blocked') {
+      await notifyNeedsAction(
+        { iid: journal.iid, title: journal.title, url: journal.url, runId: journal.runId }, status, reason ?? '',
+      );
+    }
 
     // Both leases go back on EVERY terminal status. Holding a port for a
     // blocked run's forensics starves the pool with nothing to show for it —

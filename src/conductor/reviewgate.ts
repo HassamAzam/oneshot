@@ -743,7 +743,7 @@ async function notifySlack(
  *    reviewer added without a pinned id still gets mentioned.
  * 3. EMAIL — only if `users:read.email` was ever granted; dormant otherwise.
  */
-async function slackIdFor(username: string): Promise<string | null> {
+export async function slackIdFor(username: string): Promise<string | null> {
   const { emailDomain, slackIds } = reviewersConfig();
   const pinned = slackIds[username];
   if (pinned) return pinned;
