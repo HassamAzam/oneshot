@@ -2,7 +2,7 @@ import '../lib/test-project-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  djangoTestsBlock, labelledLayers, mrOpenNote, promptFor, systemPromptFor, type PromptCtx,
+  designHtmlRepairBlock, djangoTestsBlock, labelledLayers, mrOpenNote, promptFor, systemPromptFor, type PromptCtx,
 } from './prompts.js';
 import { gateSubjectDigest } from '../lib/artifacts.js';
 import {
@@ -1745,4 +1745,15 @@ test('review-fix is an on-demand coding phase with its own schema, and the revie
   const review = schemaFor('review') as { required: string[]; properties: Record<string, unknown> };
   assert.ok(!review.required.includes('threads'));
   assert.ok('threads' in review.properties);
+});
+
+test('a pending repair tells design which files to produce and to change nothing else', () => {
+  const repair = { attempts: 1, missing: ['design/a.html', 'design/flow.html'], pending: true };
+  const c = { ...ctx(ticket()), journal: { designHtmlRepair: repair } } as unknown as PromptCtx;
+  const block = designHtmlRepairBlock(c);
+  assert.ok(block.includes('- design/a.html') && block.includes('- design/flow.html'));
+  assert.match(block, /checked before its approval request was posted/);
+  assert.doesNotMatch(block, /edited in place/);
+  assert.equal(designHtmlRepairBlock({ ...c, journal: { designHtmlRepair: { ...repair, pending: false } } } as unknown as PromptCtx), '');
+  assert.equal(designHtmlRepairBlock(ctx(ticket())), '');
 });
