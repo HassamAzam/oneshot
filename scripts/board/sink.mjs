@@ -2,7 +2,7 @@
  * The board's Postgres, written directly — the collector and the board share a server.
  *
  * SPEC/ORDER/upsert are the board's old /api/ingest route, moved here unchanged except
- * for `evidence` and the two `interventions` attribution columns. `open()` trims every
+ * for `evidence`, `evals` and the two `interventions` attribution columns. `open()` trims every
  * spec to the columns the database actually has, so a collector newer than the board's
  * schema drops what the board cannot store instead of failing every batch.
  */
@@ -18,8 +18,9 @@ const SPEC = {
   tool_calls: { pk: ['tool_use_id'], cols: ['tool_use_id', 'session_id', 'parent_tool_use_id', 'inside_agent', 'tool_name', 'input_summary', 'input', 'output_text', 'is_error', 'line_no', 'started_at', 'ended_at', 'duration_ms'], json: ['input'] },
   transcript_lines: { pk: ['session_id', 'line_no'], cols: ['session_id', 'line_no', 'kind', 'subtype', 'parent_tool_use_id', 'body'], json: ['body'] },
   evidence: { pk: ['id'], cols: ['id', 'run_id', 'ticket_iid', 'phase', 'lap', 'kind', 'tag', 'caption', 'source_path', 'path', 'bytes', 'width', 'height', 'duration_ms', 'operator_id'], json: [] },
+  evals: { pk: ['id'], cols: ['id', 'run_id', 'ticket_iid', 'grader', 'round', 'attempt', 'at', 'pass', 'unresolved', 'detail', 'operator_id'], json: ['detail'], touch: true },
 };
-export const TABLES = ['operators', 'runs', 'interventions', 'sessions', 'agent_calls', 'skill_calls', 'tool_calls', 'transcript_lines', 'evidence'];
+export const TABLES = ['operators', 'runs', 'interventions', 'sessions', 'agent_calls', 'skill_calls', 'tool_calls', 'transcript_lines', 'evidence', 'evals'];
 
 /**
  * Postgres refuses U+0000 in both text and jsonb, and one refused row fails its whole

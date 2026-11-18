@@ -8,8 +8,8 @@
  *   npm run board:stats    print what is waiting in the outbox
  *
  * Configured entirely from Oneshot's own .env: BOARD_DATABASE_URL and optionally
- * BOARD_OPERATOR. Reads state/runs/<iid>/{run.json,transcripts/*.jsonl}
- * and state/hook-events.jsonl; writes nothing into state/. Its own bookkeeping
+ * BOARD_OPERATOR. Reads state/runs/<iid>/{run.json,design-eval.json,verify-eval.json,
+ * transcripts/*.jsonl} and state/hook-events.jsonl; writes nothing into state/. Its own bookkeeping
  * lives in BOARD_STATE_DIR (default ~/.oneshot-board).
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -20,6 +20,7 @@ import { journalToRun, readJournal, runDirs, sessionKey, ts } from './journal.mj
 import { extractTranscript, parseTranscriptName } from './extract.mjs';
 import { gatesFor } from './gates.mjs';
 import { collectEvidence } from './evidence.mjs';
+import { evalsFor } from './evals.mjs';
 import { mergedBy, mergerCache } from './mrmerger.mjs';
 import { loadHookIndex } from './hooks.mjs';
 import { Outbox, atomicWrite } from './outbox.mjs';
@@ -107,6 +108,7 @@ function scan() {
     if (j) {
       outbox.put('runs', journalToRun(j, operator.id, archived));
       for (const g of gatesFor(j, operator.id, mergerOf(j))) outbox.put('interventions', g);
+      for (const e of evalsFor(dir, j, operator.id)) outbox.put('evals', e);
       const ev = collectEvidence({
         runDir: dir, journal: j, operatorId: operator.id,
         mediaDir: CFG.mediaDir, maxBytes: CFG.maxMediaBytes, seen: evidenceSeen,

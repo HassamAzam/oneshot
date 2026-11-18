@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 
 /** Shipping order — parents before children, so a batch never references a row a later batch inserts. */
-export const TABLES = ['operators', 'runs', 'interventions', 'sessions', 'agent_calls', 'skill_calls', 'tool_calls', 'transcript_lines', 'evidence'];
+export const TABLES = ['operators', 'runs', 'interventions', 'sessions', 'agent_calls', 'skill_calls', 'tool_calls', 'transcript_lines', 'evidence', 'evals'];
 const PK = {
   operators: (r) => r.id,
   runs: (r) => r.run_id,
@@ -13,6 +13,7 @@ const PK = {
   tool_calls: (r) => r.tool_use_id,
   transcript_lines: (r) => `${r.session_id}:${r.line_no}`,
   evidence: (r) => r.id,
+  evals: (r) => r.id,
 };
 
 export function atomicWrite(file, data) {
