@@ -19,7 +19,7 @@ import {
 } from '../lib/config.js';
 import { readJournal, type RunJournal } from '../lib/artifacts.js';
 import { foreignOwner } from '../lib/claims.js';
-import { isClaimed, latestRunStatus, logEvent, seeTicket } from '../lib/db.js';
+import { isClaimed, lastSeenAt, latestRunStatus, logEvent, seeTicket } from '../lib/db.js';
 import { issuesWithEntryLabel, labelAddedAt, type Issue } from '../lib/gitlab.js';
 import { isReachable, netState } from '../lib/reachability.js';
 import { checkQuota } from '../lib/quota.js';
@@ -179,7 +179,7 @@ export async function triage(issues: Issue[]): Promise<WatchResult> {
     candidates.push(issue);
   }
 
-  return { candidates: orderCandidates(candidates, latestRunStatus), skipped };
+  return { candidates: orderCandidates(candidates, latestRunStatus, lastSeenAt), skipped };
 }
 
 /**
@@ -211,6 +211,7 @@ const STALLED_STATUSES = new Set(['parked', 'blocked']);
 export function orderCandidates(
   candidates: Issue[],
   statusOf: (iid: number) => string | null,
+  seenAt: (iid: number) => number | null = () => null,
 ): Issue[] {
   const ready: Issue[] = [];
   const stalled: Issue[] = [];
@@ -218,6 +219,15 @@ export function orderCandidates(
     if (STALLED_STATUSES.has(statusOf(issue.iid) ?? '')) stalled.push(issue);
     else ready.push(issue);
   }
+  // Stalled tickets take turns: least recently checked first. GitLab's order is
+  // by updated_at, and the comment that answers a gate is an update — so with
+  // more parked tickets than slots, the one just approved sorted LAST and the
+  // same unanswered three were re-checked every tick while it never got a slot
+  // (#8943, approved at 16:27, untouched for the rest of the day). A stable
+  // sort on the conductor's own last-seen stamp rotates every parked ticket
+  // through the slots, and a never-seen one goes first.
+  const order = new Map(stalled.map((i, at) => [i.iid, at]));
+  stalled.sort((a, b) => (seenAt(a.iid) ?? 0) - (seenAt(b.iid) ?? 0) || order.get(a.iid)! - order.get(b.iid)!);
   return [...ready, ...stalled];
 }
 

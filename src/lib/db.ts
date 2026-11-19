@@ -223,6 +223,14 @@ export function latestRunStatus(iid: number): string | null {
   return row?.status ?? null;
 }
 
+/** When a conductor last looked at the ticket's newest run (its last claim, park or stop); null if never. */
+export function lastSeenAt(iid: number): number | null {
+  const row = db.prepare(
+    'SELECT owner_seen_at FROM runs WHERE iid = ? ORDER BY started_at DESC LIMIT 1',
+  ).get(iid) as { owner_seen_at: number | null } | undefined;
+  return row?.owner_seen_at ?? null;
+}
+
 /** Runs that are claimed or running, whoever owns them. */
 export function activeRuns(): RunRow[] {
   return db.prepare(

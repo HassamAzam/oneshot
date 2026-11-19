@@ -33,6 +33,16 @@ test('a parked head ticket no longer starves fresh work behind it', () => {
   assert.deepEqual(iids(orderCandidates(candidates, status)), [235, 87, 237]);
 });
 
+test('parked tickets take turns: the least recently checked goes first, so an approval is never starved', () => {
+  // Five parked, three slots: GitLab's order had the just-approved ticket last.
+  const candidates = [9192, 9196, 9193, 8942, 8943].map(issue);
+  const parked = (): string => 'parked';
+  const seen = (iid: number): number | null => ({ 9192: 300, 9196: 300, 9193: 300, 8942: 100, 8943: 200 } as Record<number, number>)[iid] ?? null;
+  assert.deepEqual(iids(orderCandidates(candidates, parked, seen)), [8942, 8943, 9192, 9196, 9193]);
+  const neverSeen = (iid: number): number | null => (iid === 8943 ? null : 300);
+  assert.deepEqual(iids(orderCandidates(candidates, parked, neverSeen))[0], 8943);
+});
+
 test('order is preserved within the ready and stalled halves', () => {
   const candidates = [issue(10), issue(11), issue(12), issue(13)];
   const status = (iid: number): string | null =>
