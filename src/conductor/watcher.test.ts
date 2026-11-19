@@ -93,7 +93,7 @@ test('the Loop\'s scan reads the entry label alone: no label is left to another 
   const f = stubFetch(() => []);
   try {
     assert.equal((await issuesWithEntryLabel()).ok, true);
-    assert.deepEqual(f.urls, [`GET ${API}/issues?state=opened&labels=Loop&per_page=50&order_by=updated_at&sort=asc`]);
+    assert.deepEqual(f.urls, [`GET ${API}/issues?state=opened&labels=Loop&per_page=100&order_by=updated_at&sort=asc&page=1`]);
   } finally {
     f.restore();
   }
@@ -253,6 +253,25 @@ test('a Loop ticket assigned to someone else is never a candidate; an unassigned
     assert.deepEqual(iids(r.candidates), [990602]);
     assert.ok(!r.skipped.some((s) => s.iid === 990602));
     assert.ok(!iids(r.candidates).includes(990601));
+  } finally {
+    f.restore();
+  }
+});
+
+test('the entry-label read pages through every ticket, so the newest-updated one is seen', async () => {
+  // 57 tickets at 100 a page is one page; make it two, and the last ticket must still arrive.
+  const page = (n: number, from: number): Issue[] => Array.from({ length: n }, (_, k) => ({ ...issue(from + k), assignees: [] }));
+  const f = stubFetch((url) => {
+    if (url.includes('/notes')) return [];
+    const m = /[?&]page=(\d+)/.exec(url);
+    return m?.[1] === '1' ? page(100, 1000) : m?.[1] === '2' ? page(3, 1100) : undefined;
+  });
+  try {
+    const res = await issuesWithEntryLabel();
+    assert.equal(res.ok, true);
+    assert.equal(res.data!.length, 103);
+    assert.equal(res.data![102]!.iid, 1102);
+    assert.equal(f.urls.filter((u) => u.includes('labels=Loop')).length, 2);
   } finally {
     f.restore();
   }

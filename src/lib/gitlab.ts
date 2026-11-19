@@ -279,13 +279,29 @@ export async function createIssue(
   return call<Issue>('POST', `/projects/${projectId()}/issues`, body, true);
 }
 
-/** Open issues carrying the entry label, oldest-updated first (rough FIFO), one page of 50. */
+const ISSUES_PAGE = 100;
+
+/**
+ * Every open issue carrying the entry label, oldest-updated first (rough FIFO).
+ *
+ * All pages, not the first. A single page of 50 held the 50 STALEST tickets, and
+ * the one a person had just answered — its comment is an update — was the newest
+ * of 57 and never read: #8943, approved at 16:27, invisible for the rest of the
+ * day. A failed page fails the whole read, so a half list is never mistaken for
+ * the board.
+ */
 export async function issuesWithEntryLabel(): Promise<GitlabResult<Issue[]>> {
   const label = encodeURIComponent(projectConfig().labels.entry);
-  return call<Issue[]>(
-    'GET',
-    `/projects/${projectId()}/issues?state=opened&labels=${label}&per_page=50&order_by=updated_at&sort=asc`,
-  );
+  const issues: Issue[] = [];
+  for (let page = 1; ; page += 1) {
+    const res = await call<Issue[]>(
+      'GET',
+      `/projects/${projectId()}/issues?state=opened&labels=${label}&per_page=${ISSUES_PAGE}&order_by=updated_at&sort=asc&page=${page}`,
+    );
+    if (!res.ok || !res.data) return { ...res, data: null };
+    issues.push(...res.data);
+    if (res.data.length < ISSUES_PAGE) return { ...res, data: issues };
+  }
 }
 
 export interface ReadAccessCheck {
