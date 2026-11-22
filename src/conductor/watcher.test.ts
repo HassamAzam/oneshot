@@ -206,13 +206,13 @@ test('an unparseable ONESHOT_PICKUP_SINCE picks up nothing new', async () => {
 
 test('ONESHOT_PICKUP_LABEL takes only tickets that also carry that label', async () => {
   process.env.ONESHOT_PICKUP_ANY_ASSIGNEE = '1';
-  process.env.ONESHOT_PICKUP_LABEL = 'Loop Server';
+  process.env.ONESHOT_PICKUP_LABEL = 'Oneshot';
   const f = stubFetch((url) => (url.includes('/notes') ? [] : undefined));
   try {
     const r = await triage([
-      { ...issue(991001), labels: ['Loop', 'Loop Server'] },
+      { ...issue(991001), labels: ['Loop', 'Oneshot'] },
       { ...issue(991002), labels: ['Loop'] },
-      { ...issue(991003), labels: ['Loop', 'loop server'] },
+      { ...issue(991003), labels: ['Loop', 'oneshot'] },
     ]);
     assert.deepEqual(iids(r.candidates), [991001]);
     assert.deepEqual(r.skipped, []);
