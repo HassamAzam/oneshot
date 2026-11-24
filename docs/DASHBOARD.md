@@ -1,9 +1,10 @@
 # Dashboard
 
-`npm run dashboard` serves a live view of the fleet on `http://127.0.0.1:8787`.
-On a server it runs as `oneshot-dashboard.service` on `0.0.0.0:8787`, behind
-the token, and is opened by IP from the office network. It loads nothing from
-the internet, so it works on a LAN with no outbound access.
+`npm run dashboard` serves a live view of the fleet on `http://127.0.0.1:8787`, for a desk.
+On the server it is retired: the board on `:3100` serves every route below at the same path
+(`/live` is the fleet view this dashboard has at `/`), reading the same data through
+`scripts/board-feed.ts`. See `docs/SERVER-SETUP.md`, *Oneshot Board — the operator UI*. It loads
+nothing from the internet, so it works on a LAN with no outbound access.
 
 | Route | What it shows |
 |---|---|

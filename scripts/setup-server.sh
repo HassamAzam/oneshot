@@ -609,8 +609,10 @@ if [ "$BOARD" = 1 ]; then
     # to systemd's EnvironmentFile and to a shell sourcing it for npm run user:add.
     urlenc() { node -p 'encodeURIComponent(process.argv[1]).replace(/[!\x27()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())' "$1"; }
     db_url="postgresql://$(urlenc "$DB_USER"):$(urlenc "$DB_PASSWORD")@127.0.0.1:$DB_PORT/$BOARD_DB"
-    # The board links back to the fleet dashboard on this host's first address.
-    board_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    # The board is the one operator UI: it reads the fleet, run pages, tail, stats and
+    # reports through scripts/board-feed.ts in $ONESHOT_DIR (loading $ENV_FILE), and signs in
+    # the accounts of state/dashboard-users.json beside its own; the dashboard token stays a
+    # Basic-auth door for scripts.
     tmp_env="$(mktemp)"
     cat > "$tmp_env" <<ENV
 # Written by scripts/setup-server.sh from $ENV_FILE — edit that file and re-run, not this one.
@@ -619,7 +621,11 @@ SESSION_SECRET=$(cfg BOARD_SESSION_SECRET)
 RETENTION_DAYS=$(cfg BOARD_RETENTION_DAYS 90)
 PORT=$BOARD_PORT
 BOARD_MEDIA_DIR=$BOARD_MEDIA_DIR
-FLEET_URL=http://${board_ip:-127.0.0.1}:$(cfg ONESHOT_DASHBOARD_PORT 8787)
+BOARD_FLAVOR=oneshot
+BOARD_HARNESS_HOME=$ONESHOT_DIR
+BOARD_HARNESS_ENV_FILE=$ENV_FILE
+BOARD_DASHBOARD_USERS=$ONESHOT_DIR/state/dashboard-users.json
+BOARD_API_TOKEN=$(cfg ONESHOT_DASHBOARD_TOKEN)
 BOARD_DATABASE_URL="$db_url"
 BOARD_OPERATOR=$(cfg BOARD_OPERATOR "$(cfg ONESHOT_OPERATOR "$(hostname -s)")")
 ENV
@@ -628,13 +634,6 @@ ENV
     else install -m 0600 -o "$SVC_USER" -g "$SVC_USER" "$tmp_env" "$BOARD_ENV"; board_restart=1; did "wrote $BOARD_ENV (mode 600)"
     fi
     rm -f "$tmp_env"
-    # The fleet dashboard (same oneshot.env) links to the board when this key is set.
-    if grep -q '^ONESHOT_BOARD_URL=' "$ENV_FILE"; then ok "ONESHOT_BOARD_URL set in $ENV_FILE"
-    elif [ "$CHECK" = 1 ]; then due "ONESHOT_BOARD_URL missing from $ENV_FILE"
-    else
-      printf '\nONESHOT_BOARD_URL=http://%s:%s\n' "${board_ip:-127.0.0.1}" "$BOARD_PORT" >> "$ENV_FILE"
-      did "added ONESHOT_BOARD_URL to $ENV_FILE (the dashboard picks it up on its next restart)"
-    fi
   else due "node missing — $BOARD_ENV not written"
   fi
 
@@ -679,8 +678,8 @@ fi
 # ----------------------------------------------------------------- systemd
 
 step "systemd units"
-UNITS=(oneshot-conductor.service oneshot-dashboard.service oneshot-window.service oneshot-window.timer)
-ENABLE=(oneshot-conductor.service oneshot-dashboard.service oneshot-window.timer)
+UNITS=(oneshot-conductor.service oneshot-window.service oneshot-window.timer)
+ENABLE=(oneshot-conductor.service oneshot-window.timer)
 if [ "$BOARD" = 1 ]; then
   UNITS+=(oneshot-board.service oneshot-board-collector.service)
   ENABLE+=(oneshot-board.service oneshot-board-collector.service)
@@ -689,6 +688,15 @@ if ! have systemctl || [ ! -d /run/systemd/system ]; then
   warn "systemd is not running here (container?) — units not installed"
 else
   changed=0
+  # The fleet dashboard (:8787) is retired: the board on BOARD_PORT serves every page it had.
+  if [ -f /etc/systemd/system/oneshot-dashboard.service ]; then
+    if [ "$CHECK" = 1 ]; then due "retired oneshot-dashboard.service still installed"
+    else
+      systemctl disable --now oneshot-dashboard.service >/dev/null 2>&1 || true
+      rm -f /etc/systemd/system/oneshot-dashboard.service; changed=1
+      did "removed the retired oneshot-dashboard.service (the board on :$BOARD_PORT replaces it)"
+    fi
+  fi
   for u in "${UNITS[@]}"; do
     src="$ONESHOT_DIR/deploy/systemd/$u"; dst="/etc/systemd/system/$u"
     [ -f "$src" ] || src="$SELF_ROOT/deploy/systemd/$u"

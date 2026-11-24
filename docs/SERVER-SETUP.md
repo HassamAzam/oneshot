@@ -116,9 +116,10 @@ comment on the same line as a value: systemd keeps it as part of the value.
     runs `npm ci` + `next build` (only when the lock file or the board's commit changed), applies
     the board's `db/schema.sql` (idempotent, every pass), warns while the board has no login, and
     prints the `ufw allow` line when ufw is active and the board port is closed.
-15. **systemd.** It installs `deploy/systemd/oneshot-conductor.service` and
-    `oneshot-dashboard.service`, runs `daemon-reload`, and enables both units. With `--start` it
-    also (re)starts them.
+15. **systemd.** It installs `deploy/systemd/oneshot-conductor.service`, the window timer and,
+    with `ONESHOT_BOARD=1`, the two board units, runs `daemon-reload`, and enables them. With
+    `--start` it also (re)starts them. It disables and deletes the retired
+    `oneshot-dashboard.service` (:8787) when it finds it.
 16. **Verdict.** It runs `node src/lib/appenv.cjs --env-file ...`, the same checks doctor's
     *Host prerequisites* section runs. It exits 1 on any FAIL and prints the fix line.
 
@@ -163,7 +164,7 @@ starts again at 01:10. `oneshot-window.timer` fires every ten minutes and two mi
 and `scripts/window.sh apply` starts or stops the conductor to match. A start outside the window
 is skipped by the unit's `ExecCondition`, so a reboot at night does not bring it up. The stop is the
 usual `SIGTERM`: in-flight runs reach a journal checkpoint and resume when the window opens again.
-The dashboard is not windowed.
+The board is not windowed.
 
 ## Odoo
 
@@ -171,19 +172,29 @@ The dashboard is not windowed.
 `ODOO_PASSWORD` go into the generated `hrdb/local_settings.py`. `USE_ODOO` is `True` only when all
 four are set. Re-run `node scripts/provision-seed.cjs --only settings --env-file ...` after changing them.
 
-## Oneshot Board
+## Oneshot Board — the operator UI
 
-The telemetry board (github.com/HassamAzam/oneshot-board) can run on this server instead of
-Vercel + Supabase. It shows sessions, agents, skills, tool calls, transcripts, interventions,
-screenshots and videos, and the long-run stats. Its data lives in this server's Postgres in its
-own database, which starts empty: the board records from the day it is installed.
+The board (github.com/HassamAzam/oneshot-board) is the one operator UI on this server; the old
+fleet dashboard on `:8787` is retired. It shows sessions, agents, skills, tool calls, transcripts,
+interventions, screenshots and videos from its own database (written by the collector), and
+everything the dashboard showed, read from `state/` by `scripts/board-feed.ts` in this checkout:
+the fleet strip and the in-flight / waiting / finished lists (`/live`, and the strip on `/`), a
+run's conductor view (`/run/<iid>`), the transcript tail (`/run/<iid>/tail`), the full
+transcript report (`/run/<iid>/report`), the stats (`/stats`), the JSON (`/api/state`,
+`/api/stats`) and run artifacts (`/artifacts/<iid>/<file>`). The same board app runs a second
+time on `:3101` as Oneshot Solo's board (Solo's `docs/SERVER-SETUP.md`).
+
+| Port | What | Unit |
+|---|---|---|
+| 3100 | Oneshot board | `oneshot-board` (+ `oneshot-board-collector`) |
+| 3101 | Oneshot Solo board | `oneshot-solo-board` (Solo's) |
+| 8787 | retired fleet dashboard — nothing listens | removed |
+| 8788 | retired Solo dashboard — nothing listens | removed |
 
 The collector and the board share this machine and this Postgres. The collector writes
 straight to the board's database, so there is no network write path and no ingest token. The
 only port the LAN sees is the board's `:3100`, behind its own logins. Postgres stays on
 loopback (Ubuntu's default); the setup script warns if `listen_addresses` is anything else.
-
-Setup also adds `ONESHOT_BOARD_URL` to `oneshot.env`, so the fleet dashboard links to the board.
 
 In `/etc/oneshot/oneshot.env`:
 
@@ -207,8 +218,10 @@ sudo ufw allow 3100/tcp
 Open `http://<server-ip>:3100`. The script writes `/etc/oneshot/board.env` (mode 600) from the
 main env file: `DATABASE_URL` and `BOARD_DATABASE_URL` (the same `127.0.0.1` URL, built from
 `DB_USER`/`DB_PASSWORD`), `SESSION_SECRET`, `RETENTION_DAYS`, `PORT`, `BOARD_MEDIA_DIR`,
-`FLEET_URL` (the fleet dashboard on this host, `:8787`) and `BOARD_OPERATOR`. Edit the main
-file and re-run; never this one. Two units run it:
+`BOARD_FLAVOR=oneshot`, `BOARD_HARNESS_HOME=/srv/oneshot` and `BOARD_HARNESS_ENV_FILE` (where the
+feed runs and the env it loads), `BOARD_DASHBOARD_USERS` (`/srv/oneshot/state/dashboard-users.json`),
+`BOARD_API_TOKEN` (= `ONESHOT_DASHBOARD_TOKEN`) and `BOARD_OPERATOR`. Edit the main file and
+re-run; never this one. Two units run it:
 
 - `oneshot-board`: `next start` on `0.0.0.0:$BOARD_PORT`. It prunes old transcript lines and
   tool bodies once a day (`RETENTION_DAYS`) and serves media from `BOARD_MEDIA_DIR`.
@@ -244,22 +257,30 @@ expect, and prefer a copy-on-write filesystem for `/var/lib/postgresql` (XFS wit
 ## Day two
 
 ```sh
-sudo systemctl status oneshot-conductor oneshot-dashboard oneshot-board oneshot-board-collector
+sudo systemctl status oneshot-conductor oneshot-board oneshot-board-collector
 journalctl -u oneshot-conductor -f
+journalctl -u oneshot-board -f                      # the board, and its feed's failures
 sudo -u oneshot -H bash -c 'cd /srv/oneshot && npm run doctor'
+sudo -u oneshot -H bash -c 'cd /srv/oneshot && npm run --silent board:feed -- fleet'   # what /live draws
 sudo -u oneshot -H bash -c 'cd /srv/oneshot && node scripts/app.cjs rundb status'
 sudo -u oneshot -H bash -c 'cd /srv/oneshot && node scripts/app.cjs rundb sweep'     # add --drop to delete
 sudo /srv/oneshot/scripts/setup-server.sh --check
+curl -u anyone:$ONESHOT_DASHBOARD_TOKEN http://172.30.1.64:3100/api/state
 ```
 
 The conductor unit stops with `SIGTERM`, `KillMode=mixed` and `TimeoutStopSec=2h`, so a restart
 lets in-flight runs reach a journal checkpoint first. Runs resume from their journals at the next
-boot. The dashboard listens on `0.0.0.0:${ONESHOT_DASHBOARD_PORT:-8787}` and refuses to start
-without `ONESHOT_DASHBOARD_TOKEN`. Put it behind the firewall or a reverse proxy with TLS.
+boot. The board listens on `0.0.0.0:$BOARD_PORT` (3100). Put it behind the firewall or a reverse
+proxy with TLS.
 
-People sign in at `/login`. There is no signup: add each account on the server, which asks for the
-password twice without echoing it. Adding a name that exists resets its password, and removing one
-ends that person's session on their next request.
+**Accounts.** People sign in at `http://172.30.1.64:3100/login` with either kind of account; there
+is no signup.
+
+- A board account (roles, per-account exceptions, the Access page; see the board's README):
+  `sudo -u oneshot -H bash -c 'cd /srv/oneshot-board/web && set -a && . /etc/oneshot/board.env && npm run user:add -- <username>'`.
+- A dashboard account, from `state/dashboard-users.json` (scrypt hashes, mode 0600), the same file
+  the retired dashboard used, so its accounts carry over. They get the role
+  `BOARD_DASHBOARD_USERS_ROLE` (default `admin`). The board re-reads the file when it changes:
 
 ```bash
 sudo -u oneshot -H bash -c 'cd /srv/oneshot && npm run --silent dashboard-user -- add <username>'
@@ -267,10 +288,9 @@ sudo -u oneshot -H bash -c 'cd /srv/oneshot && npm run --silent dashboard-user -
 sudo -u oneshot -H bash -c 'cd /srv/oneshot && npm run --silent dashboard-user -- list'
 ```
 
-Accounts live in `state/dashboard-users.json` (scrypt hashes, mode 0600). Sessions last 12 hours and
-are signed with `ONESHOT_DASHBOARD_TOKEN`, so changing the token signs everyone out. Five wrong
-passwords from one address lock it out for 15 minutes. Scripts can still pass the token as a
-Basic-auth password.
+Sessions last 12 hours and are signed with `BOARD_SESSION_SECRET`, so changing it signs everyone
+out. Five wrong passwords for one account lock it for 15 minutes. Scripts can still pass
+`ONESHOT_DASHBOARD_TOKEN` as a Basic-auth password.
 
 ## Git, GitLab tools and Django tests inside a phase session
 
