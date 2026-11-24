@@ -460,13 +460,17 @@ export function projectConfig(): ProjectConfig {
 }
 
 /**
- * The two project.json values a server sets per machine. ONESHOT_CONCURRENCY replaces
- * `concurrency` (the file keeps 1 for a desk; a 10-slot server sets 10), and CONTEXT_REPO
+ * The three project.json values a server sets per machine. ONESHOT_CONCURRENCY replaces
+ * `concurrency` (the file keeps 1 for a desk; a 10-slot server sets 10), CONTEXT_REPO
  * replaces `contextRepo.path` — the same variable CONTEXT_REPO below and
- * hooks/write-scope.cjs already read, so the three cannot disagree.
+ * hooks/write-scope.cjs already read, so the three cannot disagree — and
+ * ONESHOT_ENTRY_LABEL replaces `labels.entry`: on the shared server each harness is picked
+ * up by its own name (`Oneshot` here, `Oneshot Solo` for the Solo harness), so a bare `Loop`
+ * means nothing there, while a desk keeps the generic label from the file.
  */
 export function applyProjectEnvOverrides(
-  c: Pick<ProjectConfig, 'concurrency' | 'contextRepo'>, env: Record<string, string | undefined> = process.env,
+  c: Pick<ProjectConfig, 'concurrency' | 'contextRepo'> & { labels?: Pick<ProjectConfig['labels'], 'entry'> },
+  env: Record<string, string | undefined> = process.env,
 ): void {
   const raw = readEnv(env, 'ONESHOT_CONCURRENCY');
   if (raw) {
@@ -476,6 +480,8 @@ export function applyProjectEnvOverrides(
   }
   const ctx = readEnv(env, 'CONTEXT_REPO');
   if (ctx && c.contextRepo) c.contextRepo = { ...c.contextRepo, path: ctx };
+  const entry = readEnv(env, 'ONESHOT_ENTRY_LABEL').trim();
+  if (entry && c.labels) c.labels.entry = entry;
 }
 
 /** True unless config/project.json switches bug reproduction off. */

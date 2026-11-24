@@ -30,3 +30,13 @@ test('ONESHOT_CONCURRENCY and CONTEXT_REPO override project.json, which keeps it
   assert.throws(() => applyProjectEnvOverrides(c, { ONESHOT_CONCURRENCY: 'ten' }), /not a positive whole number/);
   assert.throws(() => applyProjectEnvOverrides(c, { ONESHOT_CONCURRENCY: '0' }), /not a positive whole number/);
 });
+
+test('ONESHOT_ENTRY_LABEL replaces the entry label for this machine and leaves the file\'s when unset or blank', () => {
+  const c = { concurrency: 1, contextRepo: { ...projectConfig().contextRepo }, labels: { entry: 'Loop' } };
+  applyProjectEnvOverrides(c, {});
+  assert.equal(c.labels.entry, 'Loop');
+  applyProjectEnvOverrides(c, { ONESHOT_ENTRY_LABEL: '  ' });
+  assert.equal(c.labels.entry, 'Loop');
+  applyProjectEnvOverrides(c, { ONESHOT_ENTRY_LABEL: ' Oneshot ' });
+  assert.equal(c.labels.entry, 'Oneshot');
+});
