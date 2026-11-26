@@ -1300,6 +1300,19 @@ export async function resolvedProjectId(): Promise<number | null> {
   return numericId;
 }
 
+/**
+ * The numeric id if GitLab has already told us, without asking it now.
+ *
+ * For callers that cannot await — building the env of a child process, for
+ * one. `null` means nobody has asked yet, not that the project has no id, so a
+ * caller treats it as "no id to pass" and never as an error. The conductor's
+ * reachability probe calls ping() long before any phase starts, so on a running
+ * conductor this is populated.
+ */
+export function knownProjectId(): number | null {
+  return numericId;
+}
+
 /** The project's web URL, scheme and any explicit port included, as GITLAB_REPO_URL gives them. */
 export function projectUrl(): string {
   return projectConfig().gitlab.webUrl;

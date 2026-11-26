@@ -30,6 +30,7 @@ import { log } from '../lib/log.js';
 import { accountActionRequired } from '../lib/accountgate.js';
 import { schemaFor, type JsonSchema } from './schemas.js';
 import { hooksFor } from './hooks.js';
+import { knownProjectId } from '../lib/gitlab.js';
 
 export interface PhaseInput {
   iid: number;
@@ -459,6 +460,20 @@ function mcpServers(): Record<string, unknown> {
         // The GitLab GITLAB_REPO_URL names, so a session's tools and the
         // conductor's own calls can only ever reach the same instance.
         GITLAB_API_URL: projectConfig().gitlab.apiUrl,
+        // The project a session's tools address, as a NUMBER, overriding
+        // whatever `project_id` the model passes: the server resolves all 78 of
+        // its project call sites through `GITLAB_PROJECT_ID || projectId`.
+        //
+        // A model naturally passes the path form (`group/project`), which is
+        // unroutable on instances behind the decoded-%2F front end that
+        // src/lib/gitlab.ts already works around for our own calls. A session
+        // got no such fallback: every project-scoped tool call 404'd, and the
+        // phase went on without the tool it was given.
+        //
+        // Left out until GitLab has told us the id, which the conductor's
+        // reachability probe does before any phase starts. Absent, a session is
+        // exactly as it was; it is never a guessed number.
+        ...(knownProjectId() === null ? {} : { GITLAB_PROJECT_ID: String(knownProjectId()) }),
         USE_PIPELINE: 'true',
         USE_GITLAB_WIKI: 'false',
         USE_MILESTONE: 'false',
