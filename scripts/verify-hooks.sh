@@ -522,6 +522,21 @@ expect_deny  "cat of this repo's .env"         secret-guard.cjs \
     "$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"cat .env"}}' "$ROOT")"
 expect_deny  "grep TOKEN by absolute path"     secret-guard.cjs \
     "$(printf '{"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"grep TOKEN %s/.env"}}' "$ROOT")"
+# The event log keeps the command's shape but masks anything that could be a secret.
+env_event() {
+    run secret-guard.cjs "$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$ROOT" "$1")" >/dev/null
+    grep '"kind":"denied_env_bash"' "$ROOT/state/hook-events.jsonl" 2>/dev/null | tail -1
+}
+for pair in 'cat .env # VERIFY_SECRET_MARKER|cat .env *** ***' \
+            'echo GITLAB_TOKEN=VERIFY_SECRET_MARKER >> .env|echo GITLAB_TOKEN=*** >> .env' \
+            'VERIFY_SECRET_MARKER >> .env|*** >> .env'; do
+    cmd="${pair%%|*}"; want="${pair#*|}"; got="$(env_event "$cmd")"
+    if printf '%s' "$got" | grep -qF "\"command\":\"$want\"" && ! printf '%s' "$got" | grep -q VERIFY_SECRET_MARKER; then
+        green "  PASS  logged masked: $want"; PASS=$((PASS+1))
+    else
+        red   "  FAIL  should log masked \"$want\": $got"; FAIL=$((FAIL+1))
+    fi
+done
 expect_allow "the work repo's own .env"        secret-guard.cjs \
     "$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"cat .env"}}' "$ONESHOT_WORKTREE")"
 expect_allow "grepping the source for a name"  secret-guard.cjs \
@@ -930,22 +945,57 @@ class Migration(migrations.Migration):
     ]
 MIGEOF
 
-# The pointer names the highest-numbered file, so every case above is judged on
-# its own content rather than on a stale max_migration.txt.
-printf '0005_schema_only\n' > "$MIG/max_migration.txt"
-
 expect_clean "_base_manager in RunPython"   migration-standards.cjs "$(mig_payload "$MIG/0001_good_data.py")"
 expect_block "active_objects in RunPython"  migration-standards.cjs "$(mig_payload "$MIG/0002_wrong_manager.py")"
 expect_block "schema and RunPython mixed"   migration-standards.cjs "$(mig_payload "$MIG/0003_mixed.py")"
 expect_clean "squash may mix the two"       migration-standards.cjs "$(mig_payload "$MIG/0004_initial_schema_squashed_0003_mixed.py")"
 expect_clean "schema-only migration"        migration-standards.cjs "$(mig_payload "$MIG/0005_schema_only.py")"
 
+# The pointer is no longer judged on a write: max-migration-guard owns it, at the end.
 printf '0004_stale\n' > "$MIG/max_migration.txt"
-expect_block "stale max_migration.txt"      migration-standards.cjs "$(mig_payload "$MIG/0005_schema_only.py")"
+expect_clean "stale pointer is not a write-time finding" migration-standards.cjs "$(mig_payload "$MIG/0005_schema_only.py")"
 rm -f "$MIG/max_migration.txt"
-expect_block "missing max_migration.txt"    migration-standards.cjs "$(mig_payload "$MIG/0005_schema_only.py")"
 
 expect_clean "non-migration python file"    migration-standards.cjs "$(mig_payload "$ONESHOT_WORKTREE/apps/demo/models.py")"
+
+echo
+echo "max-migration-guard"
+# A real repo on the base branch, then a ticket branch: implement commits as it
+# goes, so a committed migration has to count, not only an uncommitted one.
+MM="/tmp/oneshot-verify-mm"
+MMD="$MM/apps/demo/migrations"
+MMO="$MM/apps/other/migrations"
+SO='{"tool_name":"StructuredOutput","tool_input":{}}'
+rm -rf "$MM"; mkdir -p "$MMD" "$MMO"
+touch "$MMD/0001_initial.py" "$MMO/0001_initial.py" "$MMO/0002_more.py"
+printf '0001_initial\n' > "$MMD/max_migration.txt"
+printf '0001_initial\n' > "$MMO/max_migration.txt"   # stale on the base already: not this ticket's
+mm_git() { git -C "$MM" -c user.name=v -c user.email=v@v -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+mm_git init -b dev; mm_git add -A; mm_git commit -m base; mm_git checkout -b oneshot/ticket-0-verify
+mm_so() { ONESHOT_WORKTREE="$MM" ONESHOT_WRITE_SCOPES="$MM" run max-migration-guard.cjs "$SO"; }
+mm_expect() {
+    if mm_so | grep -q '"permissionDecision":"deny"'; then got=deny; else got=allow; fi
+    if [ "$got" = "$1" ]; then green "  PASS  $1: $2"; PASS=$((PASS+1));
+    else red "  FAIL  should have been $1: $2"; FAIL=$((FAIL+1)); fi
+}
+mm_expect allow "no migration changed (an untouched app's stale pointer is not ours)"
+touch "$MMD/0002_add.py"
+mm_expect deny  "untracked migration, pointer not updated"
+mm_git add -A; mm_git commit -m add
+mm_expect deny  "committed migration, pointer not updated"
+printf '0002_add\n' > "$MMD/max_migration.txt"
+mm_expect allow "pointer names the highest migration"
+touch "$MMD/0003_two.py"
+mm_expect deny  "two migrations, pointer on the earlier one"
+rm -f "$MMD/max_migration.txt"
+mm_expect deny  "pointer missing"
+if ONESHOT_WORKTREE="$MM" ONESHOT_WRITE_SCOPES="$ROOT/state/runs/0" run max-migration-guard.cjs "$SO" \
+    | grep -q '"permissionDecision":"deny"'; then
+    red "  FAIL  should have been allow: a phase that cannot write the worktree"; FAIL=$((FAIL+1))
+else
+    green "  PASS  allow: a phase that cannot write the worktree"; PASS=$((PASS+1))
+fi
+rm -rf "$MM"
 
 echo
 echo "script-standards"

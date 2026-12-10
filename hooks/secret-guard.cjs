@@ -88,6 +88,48 @@ function expand(candidate) {
     .replace(/\$(?:\{ONESHOT_HOME\}|ONESHOT_HOME(?![A-Za-z0-9_]))/g, C.ONESHOT);
 }
 
+const BUILTINS = new Set([
+  'echo', 'printf', 'cd', 'source', 'export', 'eval', 'exec', 'read', 'test', 'set', 'unset',
+]);
+
+/**
+ * True when `word` names something the shell would run: a builtin or an
+ * executable on PATH. A token is neither, so `glpat-abc123 >> .env` logs as
+ * `*** >> .env` even though its token sits where the program goes.
+ */
+function isCommand(word) {
+  if (BUILTINS.has(word)) return true;
+  if (!/^[\w.+-]+$/.test(word)) return false;
+  return (process.env.PATH || '').split(':').filter(Boolean)
+    .some((dir) => fs.existsSync(path.join(dir, word)));
+}
+
+/**
+ * A denied segment's shape, for the event log: what was run against what, with
+ * anything that could be a secret replaced by `***`. hook-events.jsonl outlives
+ * the run and secret-guard does not protect it, so a denied
+ * `echo TOKEN=glpat-... >> .env` must not land there verbatim.
+ *
+ * An ALLOWLIST, not a secret detector: a word is kept only when its shape says
+ * it is the program, a flag, a redirect or an absolute/dotted path. Anything
+ * else (a value after `=`, quoted text, a bare word that could be a token) is
+ * masked. Guessing what a secret looks like misses one eventually; this only
+ * has to recognise what is safe.
+ */
+function shapeOf(segment) {
+  let program = true;
+  return segment.trim().split(/\s+/).map((w) => {
+    const assign = w.match(/^(--?[A-Za-z][\w-]*|[A-Za-z_]\w*)=/);
+    if (assign) return `${assign[1]}=***`;
+    if (/^(\d*(>>?|<)(&\d+)?|&>>?|[|&;]+)$/.test(w)) return w;
+    if (/^--?[A-Za-z][\w-]*$/.test(w)) return w;
+    if (/^(\/|\.{0,2}\/|~|\.)[\w.~\/-]*$/.test(w)) { program = false; return w; }
+    if (program && isCommand(w)) { program = false; return w; }
+    program = false;
+    return '***';
+  }).join(' ').slice(0, 200);
+}
+
 /** Split a command line on the separators a shell treats as a new command. */
 function segments(command) {
   return command.split(/(?:\|\||&&|[;|\n])/g).map((s) => s.trim()).filter(Boolean);
@@ -729,7 +771,7 @@ try {
           const candidate = expand(m[1]);
           const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(cwd, candidate);
           if (C.realish(resolved) === C.realish(ENV_FILE)) {
-            C.event('denied_env_bash', { segment: segment.slice(0, 120) });
+            C.event('denied_env_bash', { command: shapeOf(segment) });
             C.deny(DENIAL);
           }
         }
@@ -786,13 +828,13 @@ try {
           || bulkReveals(argv0, t.slice(1), here)
           || searchReveals(argv0, t.slice(1), here)
           || (argv0 === 'git' && gitReveals(t.slice(1), vars, here))) {
-          C.event('denied_cypress_creds', { tool, segment: segment.slice(0, 120) });
+          C.event('denied_cypress_creds', { tool, command: shapeOf(segment) });
           C.deny(CREDS_DENIAL);
         }
       } catch (err) {
         C.logFailure('secret-guard (segment)', err);
         if (inReach(segment, here)) {
-          C.event('denied_cypress_creds', { tool, segment: segment.slice(0, 120), failed: true });
+          C.event('denied_cypress_creds', { tool, command: shapeOf(segment), failed: true });
           C.deny(CREDS_DENIAL);
         }
       }
