@@ -106,9 +106,10 @@ The `migration-standards` hook blocks a file that mixes a schema operation with 
 
 ## `max_migration.txt`
 
-The hook checks that it names the app's highest-numbered migration, so a stale
-or missing pointer blocks the write rather than failing `manage.py check` with
-`dlm.E004` for whoever pulls next. One line, the newest migration's filename
+A hook checks that it names the app's highest-numbered migration when the phase
+tries to finish, so a stale or missing pointer stops the phase from ending
+rather than failing `manage.py check` with `dlm.E004` for whoever pulls next.
+Write the migration first and the pointer after; nothing flags the gap between. One line, the newest migration's filename
 without `.py`; when a task adds several to one app it points at the
 highest-numbered one only.
 

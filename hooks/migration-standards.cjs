@@ -1,25 +1,27 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * PostToolUse: the three decidable migration rules, on every migration write.
+ * PostToolUse: the two decidable migration rules, on every migration write.
  *
  *   1. `_base_manager` inside RunPython — never `.objects`, never a custom
  *      manager.
  *   2. No schema operation and RunPython in the same file.
- *   3. max_migration.txt names the app's highest-numbered migration.
  *
  * WHY THIS IS A HOOK. Of everything django-migration-standards asks for, these
- * three are the ones a file answers on its own — and the ones whose cost is
- * paid long after the mistake. `.objects` on a historical model silently skips
+ * are the ones a file answers on its own — and the ones whose cost is paid
+ * long after the mistake. `.objects` on a historical model silently skips
  * every soft-deleted row, so the migration reports success and the data is
- * wrong; a stale max_migration.txt fails `manage.py check` with dlm.E004 for
- * whoever pulls next, not for the author.
+ * wrong.
+ *
+ * max_migration.txt is NOT checked here: on every write it fired before the
+ * session had a chance to update it. max-migration-guard.cjs checks it once,
+ * when the phase tries to end.
  *
  * WHAT THIS IS NOT. context/scripts/migration_check_hook.py already guards
  * one-migration-per-task and models.py-without-a-migration, and it is wired in
  * context/settings.json — which claudedir deliberately does not link, so it has
  * never run for a phase. This does not replace it or reimplement it; it covers
- * three rules that script does not, in the place Oneshot's guards actually run
+ * rules that script does not, in the place Oneshot's guards actually run
  * from. Merging the two is worth doing and is a bigger question than this hook.
  *
  * py-lint.cjs skips migrations, because both rc files exclude them. This is
@@ -40,7 +42,6 @@ const C = require(path.join(__dirname, '_common.cjs'));
 C.bailIfNotOneshot();
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
-const NUMBERED = /^(\d{4})_.*\.py$/;
 
 /**
  * Squashed migrations are exempt from the schema/data split.
@@ -114,41 +115,7 @@ function runPython(file) {
   });
 }
 
-/**
- * max_migration.txt must name the highest-numbered migration in the directory.
- *
- * Checking against the directory rather than against the file just written is
- * what makes this correct when a task adds two migrations: the skill says the
- * pointer goes to the highest-numbered one only, so writing the earlier of the
- * two must not demand that it point at that file.
- */
-function checkMaxMigration(target) {
-  const dir = path.dirname(target);
-  const pointer = path.join(dir, 'max_migration.txt');
-  let entries;
-  try { entries = fs.readdirSync(dir); } catch { return null; }
-
-  const numbered = entries.filter((name) => NUMBERED.test(name)).sort();
-  if (!numbered.length) return null;
-  const highest = numbered[numbered.length - 1].replace(/\.py$/, '');
-
-  if (!fs.existsSync(pointer)) {
-    return `max_migration.txt is missing from ${dir}.\n` +
-      `django-linear-migrations requires it — \`manage.py check\` fails with dlm.E004 ` +
-      `without it. Create it containing exactly one line: ${highest}`;
-  }
-
-  let current;
-  try { current = fs.readFileSync(pointer, 'utf8').trim(); } catch { return null; }
-  if (current === highest) return null;
-
-  return `max_migration.txt still says \`${current}\`, but the newest migration in ` +
-    `this app is \`${highest}\`.\nUpdate it to one line: ${highest}\n` +
-    '(If a task adds several migrations to one app, it points at the ' +
-    'highest-numbered one only.)';
-}
-
-function describe(scan, target) {
+function describe(scan) {
   const problems = [];
   const managers = [];
   for (const line of (scan || '').split('\n')) {
@@ -176,8 +143,6 @@ function describe(scan, target) {
       '`_<ModelName>._base_manager`.',
     );
   }
-  const pointer = checkMaxMigration(target);
-  if (pointer) problems.push(pointer);
   return problems;
 }
 
@@ -200,7 +165,7 @@ async function main() {
   const scan = await runPython(target);
   if (scan === null) return C.allow();
 
-  const problems = describe(scan, target);
+  const problems = describe(scan);
   if (!problems.length) return C.allow();
 
   C.event('migration_standards_block', { target, count: problems.length });

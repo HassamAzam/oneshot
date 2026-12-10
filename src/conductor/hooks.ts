@@ -194,6 +194,9 @@ export function hooksFor(env: Record<string, string>): Record<string, unknown[]>
       // Self-gates to `design`: a flow change may not end without its
       // prototype and walkthrough on disk.
       { matcher: STRUCTURED_OUTPUT, hooks: [guard('design-flow-guard.cjs')], timeout: 15 },
+      // Gates phases that write the worktree: no ending with a stale
+      // max_migration.txt in an app whose migrations the branch changed.
+      { matcher: STRUCTURED_OUTPUT, hooks: [guard('max-migration-guard.cjs')], timeout: 20 },
       // log-event stays last so a denied call is still recorded.
       { hooks: [guard('log-event.cjs')], timeout: 10 },
     ],
