@@ -77,7 +77,8 @@ const DENIAL =
 /** A candidate path must END at `.env`, so `.env.example` and `.env.local` are not it. */
 const CANDIDATE = /(?:^|[\s'"<>|])([^\s'"<>|]*\.env)(?=$|[\s'"<>|])/g;
 const READER = /^\s*(cat|bat|less|more|head|tail|grep|egrep|rg|awk|sed|cut|sort|strings|xxd|od|open|cp|scp|rsync|source|\.)\b/;
-const WRITER = /^\s*(tee|dd|truncate|mv|ln|install)\b/;
+/** `rm`, `unlink`, `shred` and `touch` too: deleting or blanking the file is as much an operator's job as rewriting it. */
+const WRITER = /^\s*(tee|dd|truncate|mv|ln|install|rm|unlink|shred|touch)\b/;
 
 /** Expand what the shell would: `~`, $HOME and $ONESHOT_HOME, braced or not. */
 function expand(candidate) {
@@ -146,6 +147,50 @@ const INERT = new Set(['ls', 'stat', 'test', '[', '[[', 'file']);
 const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack']);
 /** What can stand in front of argv[0] without changing what runs. */
 const WRAPPERS = new Set(['env', 'command', 'exec', 'sudo', 'nohup', 'time']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+const TIMEOUT_VALUE_OPTS = new Set(['-s', '--signal', '-k', '--kill-after']);
+
+/**
+ * Strip what stands in front of the command that actually runs, in place:
+ * `VAR=x` assignments (returned), the WRAPPERS, `timeout` with its options and
+ * duration, `eval`, and a shell that runs its argument (`bash -c`, `sh -lc`).
+ * Repeated, so `bash -c "timeout 9 eval cat .env"` is the `cat`. Without it a
+ * rule that reads argv[0] sees `bash` and lets anything through.
+ *
+ * Mirrors git-guard.cjs unshell(); a guard requires nothing but _common.cjs,
+ * so it cannot be shared. `t` must already have its quotes taken out, which is
+ * what makes the `-c` payload's first word the next token.
+ */
+function unshell(t) {
+  const vars = {};
+  for (;;) {
+    while (t.length && (/^[A-Za-z_]\w*=/.test(t[0]) || WRAPPERS.has(t[0]))) {
+      const m = t.shift().match(/^([A-Za-z_]\w*)=(.*)$/);
+      if (m) vars[m[1]] = m[2];
+    }
+    const argv0 = path.basename(t[0] || '');
+    if (argv0 === 'timeout' || argv0 === 'gtimeout') {
+      t.shift();
+      while (t.length && t[0].startsWith('-')) if (TIMEOUT_VALUE_OPTS.has(t.shift())) t.shift();
+      t.shift();
+      continue;
+    }
+    if (argv0 === 'eval') {
+      t.shift();
+      continue;
+    }
+    const c = SHELLS.has(argv0) ? t.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/i.test(a)) : -1;
+    if (c === -1) return vars;
+    t.splice(0, c + 1);
+  }
+}
+
+/** The segment from the command that actually runs, for the verb tests. */
+function innerCommand(segment) {
+  const t = segment.replace(/^[({]+\s*/, '').replace(/["'\\]/g, '').split(/\s+/).filter(Boolean);
+  unshell(t);
+  return t.join(' ');
+}
 
 const CREDS_DENIAL =
   'Denied: that would reveal Cypress credentials — a cypress.env.json (workstream-automation ' +
@@ -822,7 +867,8 @@ try {
       // A throw here is logged and skips this segment only, so the credentials
       // pass below still runs.
       try {
-        const verb = READER.test(segment) || WRITER.test(segment);
+        const inner = innerCommand(segment);
+        const verb = READER.test(inner) || WRITER.test(inner);
         for (const m of segment.matchAll(CANDIDATE)) {
           const before = segment.slice(0, m.index + m[0].length - m[1].length);
           if (!verb && !/[<>]\s*['"]?$/.test(before)) continue;
@@ -859,11 +905,7 @@ try {
       try {
         const unquoted = segment.replace(/["'\\]/g, '');
         const t = unquoted.split(/\s+/).filter(Boolean);
-        const vars = {};
-        while (t.length && (/^[A-Za-z_]\w*=/.test(t[0]) || WRAPPERS.has(t[0]))) {
-          const m = t.shift().match(/^([A-Za-z_]\w*)=(.*)$/);
-          if (m) vars[m[1]] = m[2];
-        }
+        const vars = unshell(t);
         const argv0 = path.basename(t[0] || '');
         if (!t.length || ['export', 'declare', 'local', 'readonly', 'typeset'].includes(argv0)) {
           Object.assign(shellVars, vars);
