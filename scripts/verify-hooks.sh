@@ -581,6 +581,19 @@ if [ -f "$ROOT/.env" ]; then
 else
     skip ".env reach cases" "no $ROOT/.env on this desk"
 fi
+# Deleting or blanking it is a write too.
+expect_deny  "rm of this repo's .env"          secret-guard.cjs "$(bash_cwd_payload /tmp "rm -f $ROOT/.env")"
+expect_deny  "touch of this repo's .env"       secret-guard.cjs "$(bash_cwd_payload /tmp "touch $ROOT/.env")"
+expect_allow "rm of a .env.bak beside it"      secret-guard.cjs "$(bash_cwd_payload /tmp "rm -f $ROOT/.env.bak")"
+# A wrapper does not change what runs: the rule reads the command inside it.
+expect_deny  "bash -c cat .env"                secret-guard.cjs "$(bash_cwd_payload /tmp "bash -c 'cat $ROOT/.env'")"
+expect_deny  "eval cat .env"                   secret-guard.cjs "$(bash_cwd_payload /tmp "eval cat $ROOT/.env")"
+expect_deny  "bash -lc timeout cat .env"       secret-guard.cjs "$(bash_cwd_payload /tmp "bash -lc 'timeout 9 cat $ROOT/.env'")"
+expect_deny  "sh -c cat of the Cypress creds"  secret-guard.cjs "$(bash_cwd_payload "$LT_REPO" "sh -c 'head cypress.env.json'")"
+expect_allow "bash -c of an ordinary command"  secret-guard.cjs "$(bash_cwd_payload "$ONESHOT_WORKTREE" "bash -c 'ls -la'")"
+if [ -f "$ROOT/.env" ]; then
+    expect_env_deny "sh -c grep -rn over the repo root" "$(bash_cwd_payload /tmp "sh -c \"grep -rn TOKEN $ROOT\"")"
+fi
 expect_allow "the work repo's own .env"        secret-guard.cjs \
     "$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"cat .env"}}' "$ONESHOT_WORKTREE")"
 expect_allow "grepping the source for a name"  secret-guard.cjs \
