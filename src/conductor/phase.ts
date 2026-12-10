@@ -27,6 +27,7 @@ import { log } from '../lib/log.js';
 import { accountActionRequired } from '../lib/accountgate.js';
 import { schemaFor } from './schemas.js';
 import { hooksFor } from './hooks.js';
+import { hookEventsOffset, postSecretNotice } from './secretnotice.js';
 
 export interface PhaseInput {
   iid: number;
@@ -339,6 +340,8 @@ export async function runPhase(input: PhaseInput): Promise<PhaseOutput> {
   const paths = phasePaths(cfg, iid, lap, { worktree: input.worktree });
   const scopes = paths.scopes;
   const tee = paths.transcript;
+  // Where this phase's guard events start, so its secret denials can be told to the ticket.
+  const eventsFrom = hookEventsOffset();
 
   const env: Record<string, string> = {
     ...BASE_ENV,
@@ -711,6 +714,8 @@ export async function runPhase(input: PhaseInput): Promise<PhaseOutput> {
     phase: cfg.name, lap, ok: out.ok, turns: out.turns,
     weighted: out.weighted, blocked: out.blocked, error: out.error,
   }, { runId, phase: cfg.name });
+
+  await postSecretNotice(iid, { runId, phase: cfg.name }, eventsFrom);
 
   const verdict = out.ok ? 'ok' : (out.blocked ? 'BLOCKED' : 'failed');
   log.phase(`${cfg.name} lap${lap} ${verdict}`, {
