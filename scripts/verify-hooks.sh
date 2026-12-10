@@ -537,6 +537,50 @@ for pair in 'cat .env # VERIFY_SECRET_MARKER|cat .env *** ***' \
         red   "  FAIL  should log masked \"$want\": $got"; FAIL=$((FAIL+1))
     fi
 done
+# .env reached WITHOUT being named: a walk from a directory above it. recall and
+# remediate run in this repo's root, so that is where these stand.
+# expect_env_deny / expect_no_env_deny judge the .env rule alone: on a real desk
+# the Cypress rule may also refuse a root-wide walk (state/runs holds wsa copies).
+expect_env_deny() {
+    local out; out="$(run secret-guard.cjs "$2")"
+    if printf '%s' "$out" | grep -q 'would open it without naming it'; then
+        green "  PASS  deny: $1"; PASS=$((PASS+1))
+    else
+        red   "  FAIL  should have DENIED (.env reach): $1"; FAIL=$((FAIL+1))
+    fi
+}
+expect_no_env_deny() {
+    local out; out="$(run secret-guard.cjs "$2")"
+    if printf '%s' "$out" | grep -q 'holds this machine'; then
+        red   "  FAIL  .env rule should not fire: $1"; FAIL=$((FAIL+1))
+    else
+        green "  PASS  allow (.env rule): $1"; PASS=$((PASS+1))
+    fi
+}
+if [ -f "$ROOT/.env" ]; then
+    expect_env_deny    "grep -rn over the repo root"      "$(bash_cwd_payload "$ROOT" 'grep -rn TOKEN .')"
+    expect_env_deny    "grep -r over home"                "$(bash_cwd_payload /tmp 'grep -r TOKEN ~')"
+    expect_env_deny    "rg --hidden --no-ignore"          "$(bash_cwd_payload "$ROOT" 'rg --hidden --no-ignore TOKEN')"
+    expect_env_deny    "rg -uu"                           "$(bash_cwd_payload "$ROOT" 'rg -uu TOKEN')"
+    expect_env_deny    "tar of the repo"                  "$(bash_cwd_payload "$ROOT" 'tar czf /tmp/x.tgz .')"
+    expect_env_deny    "cp -r of the repo"                "$(bash_cwd_payload "$ROOT" 'cp -r . /tmp/oneshot-copy')"
+    expect_env_deny    "find -exec cat over the root"     "$(bash_cwd_payload "$ROOT" 'find . -maxdepth 1 -exec cat {} +')"
+    expect_env_deny    "ls -a fed to xargs cat"           "$(bash_cwd_payload "$ROOT" 'ls -a | xargs cat')"
+    expect_env_deny    "Grep tool, content mode, at root" \
+        "$(printf '{"tool_name":"Grep","cwd":"%s","tool_input":{"pattern":"TOKEN","path":"%s","output_mode":"content"}}' "$ROOT" "$ROOT")"
+    expect_no_env_deny "plain rg (skips dotfiles)"        "$(bash_cwd_payload "$ROOT" 'rg TOKEN')"
+    expect_no_env_deny "grep -rn over src/"               "$(bash_cwd_payload "$ROOT" 'grep -rn TOKEN src/')"
+    expect_no_env_deny "grep -rl (names only)"            "$(bash_cwd_payload "$ROOT" 'grep -rl TOKEN .')"
+    expect_no_env_deny "tar with --exclude=.env"          "$(bash_cwd_payload "$ROOT" 'tar czf /tmp/x.tgz --exclude=.env .')"
+    expect_no_env_deny "ls without -a fed to xargs"       "$(bash_cwd_payload "$ROOT" 'ls | xargs wc -l')"
+    expect_no_env_deny "find narrowed by -name"           "$(bash_cwd_payload "$ROOT" "find . -name '*.ts' -exec wc -l {} +")"
+    expect_no_env_deny "git grep (never sees ignored files)" "$(bash_cwd_payload "$ROOT" 'git grep TOKEN')"
+    expect_no_env_deny "grep -rn in the work repo"        "$(bash_cwd_payload "$ONESHOT_WORKTREE" 'grep -rn TOKEN .')"
+    expect_no_env_deny "Grep tool, names only, at root" \
+        "$(printf '{"tool_name":"Grep","cwd":"%s","tool_input":{"pattern":"TOKEN","path":"%s","output_mode":"files_with_matches"}}' "$ROOT" "$ROOT")"
+else
+    skip ".env reach cases" "no $ROOT/.env on this desk"
+fi
 expect_allow "the work repo's own .env"        secret-guard.cjs \
     "$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"cat .env"}}' "$ONESHOT_WORKTREE")"
 expect_allow "grepping the source for a name"  secret-guard.cjs \

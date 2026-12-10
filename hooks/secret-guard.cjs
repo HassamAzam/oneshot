@@ -344,9 +344,9 @@ function reachable(dir) {
 }
 
 /** Grep tool: the file a content-mode search of `dir` would print lines of, or undefined. */
-function grepReveals(input, dir) {
+function grepReveals(input, dir, reach = reachable) {
   if (input.output_mode !== 'content') return undefined;
-  return reachable(dir).find((rel) => {
+  return reach(dir).find((rel) => {
     if (input.type && String(input.type).toLowerCase() !== 'json') return false;
     const glob = String(input.glob || '');
     if (!glob) return true;
@@ -418,7 +418,7 @@ function searchFilters(args) {
  * Its roots are the directories it names, or where it stands when it names
  * none. Returns the file, or null.
  */
-function searchReveals(argv0, rest, here) {
+function searchReveals(argv0, rest, here, reach = reachable) {
   let args = rest;
   let base = here;
   if (argv0 === 'git') {
@@ -445,7 +445,7 @@ function searchReveals(argv0, rest, here) {
   const roots = given.length ? given.filter((p) => fs.statSync(p).isDirectory()) : [base];
   const f = searchFilters(args);
   for (const root of roots) {
-    for (const rel of reachable(root)) {
+    for (const rel of reach(root)) {
       if (f.excludes.some((g) => globTakes(g, rel, false))) continue;
       if (f.includes.length && !f.includes.some((g) => globTakes(g, rel, true))) continue;
       if (f.types.length && !f.types.some((t) => t.toLowerCase() === 'json')) continue;
@@ -485,10 +485,10 @@ function findParts(rest) {
 }
 
 /** The credentials files under `roots` that no `--exclude=` among `args` leaves out. */
-function bulkOpens(roots, args, here) {
+function bulkOpens(roots, args, here, reach = reachable) {
   const excludes = args.filter((a) => a.startsWith('--exclude=')).map((a) => a.slice('--exclude='.length));
   for (const root of roots) {
-    const rel = reachable(root).find((r) => !excludes.some((g) => globTakes(g, r, false)));
+    const rel = reach(root).find((r) => !excludes.some((g) => globTakes(g, r, false)));
     if (rel) return path.join(root, rel);
   }
   return null;
@@ -501,7 +501,7 @@ function bulkOpens(roots, args, here) {
  * command on what it finds. Rooted at or above a credentials file it opens
  * that too, without naming it. Returns the file, or null.
  */
-function bulkReveals(argv0, rest, here) {
+function bulkReveals(argv0, rest, here, reach = reachable) {
   const opts = rest.filter((a) => a.startsWith('-'));
   const operands = rest.filter((a) => !a.startsWith('-'));
   const flag = (re) => opts.some((a) => re.test(a));
@@ -510,26 +510,26 @@ function bulkReveals(argv0, rest, here) {
     case 'scp':
     case 'rsync':
       return flag(/^-[^-]*[rRa]|^--(?:recursive|archive)$/)
-        ? bulkOpens(dirOperands(operands.slice(0, -1), here), rest, here) : null;
+        ? bulkOpens(dirOperands(operands.slice(0, -1), here), rest, here, reach) : null;
     case 'ditto':
-      return bulkOpens(dirOperands(operands.slice(0, -1), here), rest, here);
+      return bulkOpens(dirOperands(operands.slice(0, -1), here), rest, here, reach);
     case 'diff':
-      return flag(/^-[^-]*r|^--recursive$/) ? bulkOpens(dirOperands(operands, here), rest, here) : null;
+      return flag(/^-[^-]*r|^--recursive$/) ? bulkOpens(dirOperands(operands, here), rest, here, reach) : null;
     case 'zip':
-      return flag(/^-[^-]*r|^--recurse-paths$/) ? bulkOpens(dirOperands(operands, here), rest, here) : null;
+      return flag(/^-[^-]*r|^--recurse-paths$/) ? bulkOpens(dirOperands(operands, here), rest, here, reach) : null;
     case 'tar': {
       const create = (rest[0] && !rest[0].startsWith('-') && rest[0].includes('c'))
         || flag(/^-[^-]*c|^--create$/);
       if (!create) return null;
       const ci = rest.lastIndexOf('-C');
       const base = ci === -1 ? here : path.resolve(here, expand(rest[ci + 1] || '.'));
-      return bulkOpens(dirOperands(operands, base), rest, here);
+      return bulkOpens(dirOperands(operands, base), rest, here, reach);
     }
     case 'find': {
       const { starts, expr } = findParts(rest);
       if (!expr.some((a) => /^-(?:exec|execdir|ok|okdir)$/.test(a))) return null;
       const roots = dirOperands(starts.length ? starts : ['.'], here);
-      return roots.map((r) => ({ r, rels: reachable(r) })).find(({ rels }) => !findNarrowed(expr, rels))
+      return roots.map((r) => ({ r, rels: reach(r) })).find(({ rels }) => !findNarrowed(expr, rels))
         ? path.join(here, CYPRESS_ENV) : null;
     }
     default:
@@ -556,6 +556,60 @@ function listsReach(argv0, rest, here) {
     const after = rest.slice(rest.indexOf('ls-files') + 1).filter((a) => !a.startsWith('-'));
     const roots = after.length ? dirOperands(after, here) : [here];
     return roots.some((r) => reachable(r).length > 0);
+  }
+  return false;
+}
+
+// ------------------------------------------------------- .env, reached without being named
+
+/**
+ * The .env rule above catches a segment that NAMES the file. These catch one
+ * that opens it by walking a directory above it: `grep -rn TOKEN .` in a
+ * conductor phase (recall and remediate run in this repo's root), a `tar` or
+ * `cp -r` of the repo, a `find -exec`, an `ls -a | xargs cat`. The Cypress
+ * helpers already judge those shapes; they take a `reach` that says which
+ * secret files a walk from a directory opens, and this is the .env one.
+ *
+ * Narrower than the Cypress rule on purpose, because .env is a dotfile and
+ * ignored: rg and ag skip it unless told to read hidden files, `ls` lists it
+ * only with -a, and git never prints an untracked, ignored file. Refusing
+ * those would refuse ordinary searches for nothing.
+ */
+const ENV_REACH_DENIAL = `${DENIAL}\n\n` +
+  'This command would open it without naming it, by walking a directory that holds it. ' +
+  'Name a narrower directory (`src/`, `hooks/`), or leave the file out (`--exclude=.env`, ' +
+  '`-g \'!.env\'`, `find ... -name \'*.ts\'`, `ls` without `-a`).';
+
+/** The .env, relative to `dir`, when a walk from `dir` reaches it. */
+function envReach(dir) {
+  if (!fs.existsSync(ENV_FILE) || !within(ENV_FILE, dir)) return [];
+  return [path.relative(C.realish(dir).toLowerCase(), C.realish(ENV_FILE).toLowerCase())];
+}
+
+/** A recursive search that would open .env: grep -r, or rg/ag told to read hidden files. */
+function envSearchReveals(argv0, rest, here) {
+  const opts = rest.filter((a) => /^-/.test(a));
+  const us = opts.filter((a) => /^-[^-]/.test(a)).reduce((n, a) => n + (a.match(/u/g) || []).length, 0);
+  if (argv0 === 'rg' && !(us >= 2 || opts.some((a) => a === '--hidden' || /^-[^-]*\./.test(a)))) return null;
+  if (argv0 === 'ag' && !(us >= 1 || opts.some((a) => a === '--hidden' || a === '--unrestricted'))) return null;
+  if (argv0 === 'ack' || argv0 === 'git') return null;
+  return searchReveals(argv0, rest, here, envReach);
+}
+
+/** Does this segment print .env's name for an `xargs` later in the command? */
+function envLists(argv0, rest, here) {
+  if (argv0 === 'ls') {
+    if (!rest.some((a) => /^-[^-]*[aA]/.test(a) || a === '--all' || a === '--almost-all')) return false;
+    const recursive = rest.some((a) => /^-[^-]*R/.test(a) || a === '--recursive');
+    const roots = dirOperands(rest, here);
+    return (roots.length ? roots : [here]).some((r) => (recursive
+      ? envReach(r).length > 0
+      : C.realish(r).toLowerCase() === C.realish(path.dirname(ENV_FILE)).toLowerCase()));
+  }
+  if (argv0 === 'find') {
+    const { starts, expr } = findParts(rest);
+    return dirOperands(starts.length ? starts : ['.'], here)
+      .some((r) => !findNarrowed(expr, envReach(r)));
   }
   return false;
 }
@@ -737,6 +791,10 @@ try {
     }
     // A Grep with no path searches where the session stands.
     const abs = path.resolve(cwd, target || '.');
+    if (tool === 'Grep' && grepReveals(input, abs, envReach)) {
+      C.event('denied_env_read', { tool, target: abs });
+      C.deny(ENV_REACH_DENIAL);
+    }
     if ((target && credsFile(abs)) || (tool === 'Grep' && grepReveals(input, abs))) {
       C.event('denied_cypress_creds', { tool, target: abs });
       C.deny(CREDS_DENIAL);
@@ -795,6 +853,7 @@ try {
     let here = cwd;
     const shellVars = {};
     let listed = false;
+    let envListed = false;
     for (const raw of segments(input.command)) {
       const segment = raw.replace(/^[({]+\s*/, '').replace(/\s*\)+$/, '');
       try {
@@ -822,7 +881,14 @@ try {
         const names = [...pathWords(segment), ...pathWords(unquoted)]
           .some((w) => namesCreds(w, here, shellVars));
         if (names || listsReach(argv0, t.slice(1), here)) listed = true;
+        if (envLists(argv0, t.slice(1), here)) envListed = true;
         if (INERT.has(argv0)) continue;
+        if (((argv0 === 'xargs' || argv0 === 'parallel') && envListed)
+          || bulkReveals(argv0, t.slice(1), here, envReach)
+          || envSearchReveals(argv0, t.slice(1), here)) {
+          C.event('denied_env_bash', { command: shapeOf(segment) });
+          C.deny(ENV_REACH_DENIAL);
+        }
         if (names
           || ((argv0 === 'xargs' || argv0 === 'parallel') && listed)
           || bulkReveals(argv0, t.slice(1), here)
